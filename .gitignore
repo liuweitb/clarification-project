@@ -8,3 +8,6 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Local research records must never be committed.
+/study_data/

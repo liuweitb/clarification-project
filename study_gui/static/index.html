@@ -93,7 +93,23 @@
     <p class="hint">Click Edit to correct any event, including its time and instruction text. Delete removes it from the current record. Exports contain saved changes only.</p>
     <div class="table-scroll"><table><thead><tr><th>Event time</th><th>Condition / event</th><th>Record</th><th>Actions</th></tr></thead><tbody id="events"></tbody></table></div>
   </section>
-  <section><h2>Post-study feedback</h2>
+  <section id="questionnaire-section"><div class="section-heading"><h2>Post-study questionnaire</h2>
+    <a id="questionnaire-export" download="questionnaire.csv">Download questionnaire CSV</a></div>
+    <p>Enter your approved questionnaire after all four conditions. Add one entry per question and condition. You can edit entries later; no scores or answers are inferred.</p>
+    <form id="questionnaire-form">
+      <div class="grid">
+        <label>Condition<select id="question-condition"><option value="overall">Overall study</option><option value="none">No clarification</option><option value="pointing">Pointing only</option><option value="verbal">Verbal only</option><option value="combined">Pointing + verbal</option></select></label>
+        <label>Question type<select id="question-kind"><option value="likert">Likert / rating</option><option value="free_text">Free text</option></select></label>
+      </div>
+      <label>Exact approved question wording<textarea id="question-wording" rows="2" required maxlength="20000"></textarea></label>
+      <label>Scale and anchors (if applicable)<input id="question-scale" maxlength="20000" placeholder="Enter the actual scale and its labels; leave blank for free text"></label>
+      <label>Response status<select id="question-status"><option value="answered">Answered</option><option value="skipped">Participant skipped</option><option value="missing">Missing / not collected</option></select></label>
+      <label>Participant’s exact response<textarea id="question-response" rows="2" required maxlength="20000"></textarea></label>
+      <div class="actions"><button id="save-question">Save questionnaire entry</button><button id="cancel-question" type="button" class="secondary">Clear / cancel edit</button></div>
+    </form>
+    <div class="table-scroll"><table><thead><tr><th>Condition / question</th><th>Scale / response</th><th>Actions</th></tr></thead><tbody id="questionnaire-rows"></tbody></table></div>
+  </section>
+  <section><h2>Additional post-study feedback</h2>
     <p>Enter responses after all four conditions. The protocol does not include final questionnaire items or scale anchors, so this app does not invent or score them.</p>
     <form id="feedback-form"><label>Approved question wording, condition, and verbatim response<textarea id="feedback" rows="5" maxlength="20000" placeholder="Record question text and responses here. Mark skipped or missing responses explicitly; do not score them as zero."></textarea></label><button>Save feedback</button></form>
   </section>

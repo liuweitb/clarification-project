@@ -7,7 +7,7 @@ const guidance = {
   verbal: "Researcher: the robot verbally identifies its intended object before selecting. Log its exact wording and any participant reply or correction.",
   combined: "Researcher: the robot both points and verbally identifies the intended object before selecting. Log both clarification events and the participant’s response."
 };
-let session = null, editing = null, busy = false;
+let session = null, editing = null, editingQuestion = null, busy = false;
 const dirty = new Set();
 
 function message(value, error = false) {
@@ -16,7 +16,7 @@ function message(value, error = false) {
 }
 async function api(path, method = "GET", body) {
   const response = await fetch(path, {method, headers: {"Content-Type": "application/json"}, body: body === undefined ? undefined : JSON.stringify(body)});
-  if (response.headers.get("X-Study-API-Version") !== "2") {
+  if (response.headers.get("X-Study-API-Version") !== "3") {
     throw new Error("The running server is outdated or this is the wrong server. In the GUI server terminal, press Ctrl+C, restart with: uv run --no-project python main.py --no-browser, then refresh this page. Reopen the session to check its saved state.");
   }
   if (!response.headers.get("Content-Type")?.includes("application/json")) {
@@ -98,7 +98,8 @@ function openSession(value) {
   renderOrder();
   $("json-export").href = `/api/sessions/${session.id}/export.json`;
   $("csv-export").href = `/api/sessions/${session.id}/export.csv`;
-  clearEvent(); renderEvents();
+  $("questionnaire-export").href = `/api/sessions/${session.id}/questionnaire.csv`;
+  clearEvent(); clearQuestion(); renderEvents(); renderQuestionnaire();
   message(`Opened ${session.participant_id}. Saved revision ${session.revision}.`);
 }
 function renderOrder() {
@@ -136,7 +137,7 @@ async function save(changes, form) {
   try {
     session = await api(`/api/sessions/${session.id}`, "PUT", {...session, ...changes});
     if (form) markSaved(form);
-    renderEvents();
+    renderEvents(); renderQuestionnaire();
     message(`Saved locally at ${new Date(session.updated_at).toLocaleTimeString()} · revision ${session.revision}`);
     // A list refresh must not turn a successful save into an apparent failure.
     refresh().catch(() => {});
@@ -174,7 +175,47 @@ function renderEvents() {
     row.append(actions); $("events").append(row);
   }
 }
-for (const id of ["details-form", "event-form", "feedback-form"]) {
+function questionStatus() {
+  const answered = $("question-status").value === "answered";
+  $("question-response").disabled = !answered;
+  $("question-response").required = answered;
+}
+function clearQuestion() {
+  editingQuestion = null; $("questionnaire-form").reset();
+  $("save-question").textContent = "Save questionnaire entry";
+  markSaved("questionnaire-form"); questionStatus();
+}
+function renderQuestionnaire() {
+  $("questionnaire-rows").replaceChildren();
+  for (const item of session.questionnaire || []) {
+    const row = document.createElement("tr");
+    for (const value of [
+      `${labels[item.condition] || "Overall study"}\n${item.question}`,
+      `${item.kind === "likert" ? "Rating" : "Free text"}${item.scale ? ` · ${item.scale}` : ""}\n${item.response_status}: ${item.response}`
+    ]) {
+      const cell = document.createElement("td"); cell.textContent = value; row.append(cell);
+    }
+    const actions = document.createElement("td");
+    actions.append(button("Edit", () => {
+      if (dirty.has("questionnaire-form") && !confirm("Discard the unsaved questionnaire entry?")) return;
+      editingQuestion = item.id;
+      $("question-condition").value = item.condition; $("question-kind").value = item.kind;
+      $("question-wording").value = item.question; $("question-scale").value = item.scale;
+      $("question-status").value = item.response_status; $("question-response").value = item.response;
+      $("save-question").textContent = "Save questionnaire changes";
+      markSaved("questionnaire-form"); questionStatus();
+      $("questionnaire-form").scrollIntoView({behavior: "smooth"});
+    }), button("Delete", async () => {
+      if (!confirm("Delete this questionnaire entry?")) return;
+      try {
+        await save({questionnaire: session.questionnaire.filter((value) => value.id !== item.id)});
+        if (editingQuestion === item.id) clearQuestion();
+      } catch (e) { message(e.message, true); }
+    }, "danger"));
+    row.append(actions); $("questionnaire-rows").append(row);
+  }
+}
+for (const id of ["details-form", "event-form", "feedback-form", "questionnaire-form"]) {
   $(id).addEventListener("input", () => { dirty.add(id); message("Unsaved changes — use the form’s Save button."); });
   $(id).addEventListener("change", () => dirty.add(id));
 }
@@ -221,6 +262,25 @@ $("feedback-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   try { await save({feedback: $("feedback").value}, "feedback-form"); }
   catch (error) { message(error.message, true); }
+});
+$("question-status").addEventListener("change", questionStatus);
+$("cancel-question").addEventListener("click", () => {
+  if (!dirty.has("questionnaire-form") || confirm("Discard the unsaved questionnaire entry?")) clearQuestion();
+});
+$("questionnaire-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    if (dirty.has("details-form")) throw new Error("Save session details first (including written consent).");
+    const item = {
+      id: editingQuestion || crypto.randomUUID(), condition: $("question-condition").value,
+      kind: $("question-kind").value, question: $("question-wording").value,
+      scale: $("question-scale").value, response_status: $("question-status").value,
+      response: $("question-status").value === "answered" ? $("question-response").value : ""
+    };
+    const existing = session.questionnaire || [];
+    const questionnaire = editingQuestion ? existing.map((value) => value.id === editingQuestion ? item : value) : [...existing, item];
+    await save({questionnaire}, "questionnaire-form"); clearQuestion();
+  } catch (error) { message(error.message, true); }
 });
 $("refresh").addEventListener("click", () => refresh().catch((e) => message(e.message, true)));
 $("delete-session").addEventListener("click", async () => {

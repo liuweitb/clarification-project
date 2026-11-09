@@ -99,7 +99,7 @@ class Store:
             "written_consent_confirmed": False, "audio_permission": False,
             "video_permission": False, "entry_mode": "retrospective",
             "study_started_at": "", "status": "in_progress", "notes": "",
-            "events": [], "feedback": "",
+            "events": [], "feedback": "", "questionnaire": [],
         }
         with self.lock:
             self.write(session)
@@ -124,6 +124,38 @@ class Store:
                 ]
             for field in ("participant_id", "study_started_at", "notes", "feedback"):
                 result[field] = text(data.get(field, old[field]), field)
+            responses = data.get("questionnaire", old.get("questionnaire", []))
+            if not isinstance(responses, list) or len(responses) > 500:
+                raise ValueError("Questionnaire must be a list of at most 500 responses.")
+            prior_responses = {item["id"]: item for item in old.get("questionnaire", [])}
+            response_ids: set[str] = set()
+            result["questionnaire"] = []
+            for item in responses:
+                if not isinstance(item, dict):
+                    raise ValueError("Each questionnaire response must be an object.")
+                item_id = text(item.get("id"), "Response ID", 80)
+                if not re.fullmatch(r"[a-f0-9-]{32,36}", item_id) or item_id in response_ids:
+                    raise ValueError("Questionnaire response IDs must be unique UUIDs.")
+                response_ids.add(item_id)
+                clean = {key: text(item.get(key, ""), key) for key in
+                         ("question", "condition", "kind", "scale", "response_status", "response")}
+                if not clean["question"].strip():
+                    raise ValueError("Question wording is required.")
+                if clean["condition"] not in (*CONDITIONS, "overall"):
+                    raise ValueError("Invalid questionnaire condition.")
+                if clean["kind"] not in ("likert", "free_text"):
+                    raise ValueError("Invalid question type.")
+                if clean["response_status"] not in ("answered", "skipped", "missing"):
+                    raise ValueError("Invalid response status.")
+                if clean["response_status"] == "answered" and not clean["response"].strip():
+                    raise ValueError("An answered question needs a response.")
+                if clean["response_status"] != "answered" and clean["response"]:
+                    raise ValueError("Skipped or missing responses must be blank.")
+                prior = prior_responses.get(item_id)
+                changed = not prior or any(clean[key] != prior.get(key) for key in clean)
+                clean.update(id=item_id, entered_at=prior["entered_at"] if prior else now(),
+                             updated_at=now() if changed else prior["updated_at"])
+                result["questionnaire"].append(clean)
             if not result["participant_id"].strip():
                 raise ValueError("An anonymous participant code is required.")
             if result["study_started_at"]:
@@ -180,8 +212,8 @@ class Store:
                 changed = not prior or any(clean[k] != prior.get(k) for k in clean)
                 clean["updated_at"] = updated if changed else prior["updated_at"]
                 result["events"].append(clean)
-            if result["events"] and not result["written_consent_confirmed"]:
-                raise ValueError("Confirm written consent before saving interaction records.")
+            if (result["events"] or result["questionnaire"]) and not result["written_consent_confirmed"]:
+                raise ValueError("Confirm written consent before saving study records.")
             # Creation metadata and order-change history remain server-owned.
             result["revision"] = old["revision"] + 1
             result["updated_at"] = updated
@@ -249,6 +281,23 @@ def csv_export(session: dict[str, Any]) -> str:
     return stream.getvalue()
 
 
+def questionnaire_csv_export(session: dict[str, Any]) -> str:
+    """One row per approved question/condition response; no inferred scores."""
+    stream = io.StringIO(newline="")
+    columns = ["session_id", "participant_id", "id", "condition", "question", "kind",
+               "scale", "response_status", "response", "entered_at", "updated_at"]
+    writer = csv.DictWriter(stream, fieldnames=columns)
+    writer.writeheader()
+    for item in session.get("questionnaire", []):
+        row = {"session_id": session["id"], "participant_id": session["participant_id"], **item}
+        writer.writerow({
+            key: "'" + value if isinstance(value, str) and
+            value.lstrip().startswith(("=", "+", "-", "@")) else value
+            for key, value in row.items()
+        })
+    return stream.getvalue()
+
+
 def make_server(store: Store, port: int = 8765) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
@@ -260,7 +309,7 @@ def make_server(store: Store, port: int = 8765) -> ThreadingHTTPServer:
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Study-API-Version", "2")
+            self.send_header("X-Study-API-Version", "3")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; connect-src 'self'; "
@@ -301,7 +350,7 @@ def make_server(store: Store, port: int = 8765) -> ThreadingHTTPServer:
                     if self.command == "POST":
                         self.json_reply(201, store.create(data.get("participant_id")))
                         return
-                match = re.fullmatch(r"/api/sessions/([a-f0-9]{32})(?:/(export.csv|export.json|move))?", path)
+                match = re.fullmatch(r"/api/sessions/([a-f0-9]{32})(?:/(export.csv|export.json|questionnaire.csv|move))?", path)
                 if match:
                     session_id, export = match.groups()
                     if self.command == "POST" and export == "move":
@@ -316,8 +365,9 @@ def make_server(store: Store, port: int = 8765) -> ThreadingHTTPServer:
                         return
                     if self.command == "GET" and export != "move":
                         session = store.read(session_id)
-                        if export == "export.csv":
-                            self.reply(200, csv_export(session).encode("utf-8-sig"),
+                        if export in ("export.csv", "questionnaire.csv"):
+                            exporter = questionnaire_csv_export if export == "questionnaire.csv" else csv_export
+                            self.reply(200, exporter(session).encode("utf-8-sig"),
                                        "text/csv; charset=utf-8")
                         else:
                             self.json_reply(200, session)

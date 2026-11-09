@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-from study_gui.server import Conflict, Store, csv_export, make_server
+from study_gui.server import Conflict, Store, csv_export, make_server, questionnaire_csv_export
 
 
 def event(**changes):
@@ -111,6 +111,37 @@ class StoreTests(unittest.TestCase):
                 "revision": 0, "written_consent_confirmed": True, "events": [item, item],
             })
 
+    def test_questionnaire_edit_export_and_legacy_session(self):
+        item = {"id": uuid4().hex, "question": "Approved question\nwith Unicode 信任",
+                "condition": "pointing", "kind": "likert", "scale": "Actual approved scale",
+                "response_status": "answered", "response": "4"}
+        with self.assertRaisesRegex(ValueError, "consent"):
+            self.store.update(self.session["id"], {**self.session, "questionnaire": [item]})
+        saved = self.store.update(self.session["id"], {
+            **self.session, "written_consent_confirmed": True, "questionnaire": [item],
+        })
+        first = saved["questionnaire"][0]
+        edited = {**first, "response_status": "skipped", "response": ""}
+        changed = self.store.update(saved["id"], {**saved, "questionnaire": [edited]})
+        self.assertEqual(changed["questionnaire"][0]["entered_at"], first["entered_at"])
+        reopened = Store(Path(self.temp.name)).read(saved["id"])
+        self.assertEqual(reopened["questionnaire"], changed["questionnaire"])
+        rows = list(csv.DictReader(io.StringIO(questionnaire_csv_export(reopened))))
+        self.assertEqual(rows[0]["question"], item["question"])
+        self.assertEqual(rows[0]["response_status"], "skipped")
+        self.assertEqual(rows[0]["response"], "")
+        for invalid in ({**item, "question": ""}, {**item, "response": ""},
+                        {**item, "condition": "invalid"},
+                        {**item, "response_status": "missing"}):
+            with self.assertRaises(ValueError):
+                self.store.update(saved["id"], {**changed, "questionnaire": [invalid]})
+        removed = self.store.update(saved["id"], {**changed, "questionnaire": []})
+        self.assertEqual(removed["questionnaire"], [])
+        legacy = {k: v for k, v in removed.items() if k != "questionnaire"}
+        self.store.write(legacy)
+        migrated = self.store.update(legacy["id"], legacy)
+        self.assertEqual(migrated["questionnaire"], [])
+
     def test_csv_unicode_multiline_and_formula_safety(self):
         original = event(text='请拿红色积木,\n"please"')
         saved = self.store.update(self.session["id"], {
@@ -150,7 +181,7 @@ class HTTPTests(unittest.TestCase):
         for path in ("/", "/app.js", "/style.css"):
             with self.request(path) as response:
                 self.assertEqual(response.status, 200)
-                self.assertEqual(response.headers["X-Study-API-Version"], "2")
+                self.assertEqual(response.headers["X-Study-API-Version"], "3")
                 self.assertIn("frame-ancestors 'none'", response.headers["Content-Security-Policy"])
         with self.request("/api/sessions", {"participant_id": "P-test"}) as response:
             session = json.load(response)
@@ -161,7 +192,7 @@ class HTTPTests(unittest.TestCase):
         with self.request(path, session, "PUT") as response:
             saved = json.load(response)
             self.assertEqual(saved["revision"], 1)
-        for export in ("export.json", "export.csv"):
+        for export in ("export.json", "export.csv", "questionnaire.csv"):
             with self.request(path + "/" + export) as response:
                 self.assertEqual(response.status, 200)
         with self.assertRaises(HTTPError) as caught:

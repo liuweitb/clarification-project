@@ -54,11 +54,17 @@ port: it has no user authentication and is intended for one trusted computer.
    timeline to correct records, including timestamps, conditions, and text.
    The timeline sorts by event time. Session details and feedback have separate
    Save buttons. Unsaved forms warn before leaving; drafts are not persisted.
-7. Collect questionnaire/survey responses after all four conditions. Paste
-   approved question wording and verbatim answers into feedback. The supplied
+7. Collect questionnaire/survey responses after all four conditions. In
+   **Post-study questionnaire**, enter one record per question and condition:
+   exact question wording, condition (or overall study), rating/free-text type,
+   actual scale/anchors, response status, and verbatim answer. **Save questionnaire
+   entry** stores it locally. Use Edit/Delete to correct entries; reopen the session
+   to continue later. Skipped and missing responses have blank answers, not zero.
+   **Download questionnaire CSV** exports one row per entry; JSON includes all entries
+   and their entry/modification timestamps. Older sessions remain compatible.
+   Additional narrative feedback stays in its separate field. The supplied
    documents do not define final items/scale anchors, so the app does not invent
-   a validated questionnaire or compute scores. Explicitly note skipped/missing
-   responses. Mark the session completed when appropriate.
+   a validated questionnaire or compute scores. Mark the session completed when appropriate.
 8. Download **JSON** for the full editable structured record or **CSV** for
    spreadsheet analysis (one row per event; session metadata and feedback repeat).
    Reopen sessions from the sidebar to edit in the GUI. JSON is also readable and

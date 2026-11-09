@@ -51,6 +51,17 @@ def main() -> None:
                 page.locator("#feedback").fill("Approved question: [sample]. Response: skipped.")
                 page.locator("#feedback-form button").click()
                 expect(page.locator("#message")).to_contain_text("Saved locally")
+                page.locator("#question-wording").fill("Advisor-approved question (synthetic)")
+                page.locator("#question-condition").select_option("pointing")
+                page.locator("#question-scale").fill("Approved anchors")
+                page.locator("#question-response").fill("4")
+                page.locator("#save-question").click()
+                expect(page.locator("#questionnaire-rows tr")).to_have_count(1)
+                page.locator("#questionnaire-rows").get_by_role("button", name="Edit", exact=True).click()
+                page.locator("#question-status").select_option("skipped")
+                expect(page.locator("#question-response")).to_be_disabled()
+                page.locator("#save-question").click()
+                expect(page.locator("#questionnaire-rows")).to_contain_text("skipped:")
                 saved = store.read(store.sessions()[0]["id"])
                 order = saved["condition_order"]
                 page.once("dialog", lambda dialog: dialog.accept())
@@ -64,6 +75,13 @@ def main() -> None:
                 page.locator("#sessions .open-session").first.click()
                 expect(page.locator("#events tr")).to_have_count(2)
                 expect(page.locator("#feedback")).to_have_value(saved["feedback"])
+                expect(page.locator("#questionnaire-rows")).to_contain_text("skipped:")
+                with page.expect_download() as questionnaire_download:
+                    page.locator("#questionnaire-export").click()
+                assert "skipped" in Path(questionnaire_download.value.path()).read_text(encoding="utf-8-sig")
+                page.once("dialog", lambda dialog: dialog.accept())
+                page.locator("#questionnaire-rows").get_by_role("button", name="Delete", exact=True).click()
+                expect(page.locator("#questionnaire-rows tr")).to_have_count(0)
                 assert store.read(saved["id"])["condition_order"] == order
                 assert saved["events"][0]["text"] == "Corrected instruction"
                 assert saved["events"][0]["occurred_at"] != saved["events"][0]["entered_at"]

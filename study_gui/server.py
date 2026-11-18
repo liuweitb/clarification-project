@@ -24,6 +24,22 @@ EVENT_TYPES = (
 )
 OUTCOMES = ("", "correct", "incorrect", "not_completed", "unknown")
 STATIC = Path(__file__).parent / "static"
+# Fixed post-session survey: trial number -> (condition, task given to the robot).
+SURVEY_TRIALS = (
+    ("none", "Put the green block on top of the orange block"),
+    ("verbal", "Put the orange block on top of the green block"),
+    ("pointing", "Put the orange block on top of the red block"),
+    ("combined", "Put the yellow block on top of the purple block and a green block "
+                 "on top of the yellow block"),
+)
+# Per-trial 1-7 ratings, in the order asked.
+SURVEY_RATINGS = (
+    ("trust", "How much do you trust the robot to complete the task?"),
+    ("satisfaction", "How satisfied were you with the process?"),
+    ("effort", "How hard is it to work to accomplish a level of performance? (1 = easiest)"),
+    ("frustration", "How insecure, stressed, frustrated, etc.?"),
+    ("likeability", "Likeability"),
+)
 
 
 def now() -> str:
@@ -48,6 +64,55 @@ def text(value: Any, label: str, limit: int = 20000) -> str:
     return value
 
 
+def empty_survey() -> dict[str, Any]:
+    return {
+        "trials": [{"attempts": "", "success": "", "clarifications": "", "notes": ""}
+                   for _ in SURVEY_TRIALS],
+        "overall": "",
+        "ratings": {key: [""] * len(SURVEY_TRIALS) for key, _ in SURVEY_RATINGS},
+    }
+
+
+def count(value: Any, label: str, minimum: int) -> int | str:
+    if value != "" and (type(value) is not int or not minimum <= value <= 1000):
+        raise ValueError(f"{label} must be blank or a whole number from {minimum}.")
+    return value
+
+
+def survey(value: Any) -> dict[str, Any]:
+    """Validate the structured survey. Blank means not answered / skipped."""
+    if not isinstance(value, dict):
+        raise ValueError("Survey must be an object.")
+    trials = value.get("trials")
+    if not isinstance(trials, list) or len(trials) != len(SURVEY_TRIALS):
+        raise ValueError(f"Survey must contain exactly {len(SURVEY_TRIALS)} trials.")
+    clean_trials = []
+    for number, trial in enumerate(trials, 1):
+        if not isinstance(trial, dict):
+            raise ValueError("Each survey trial must be an object.")
+        if trial.get("success", "") not in ("", "yes", "no"):
+            raise ValueError(f"Trial {number} success must be yes, no, or blank.")
+        clean_trials.append({
+            "attempts": count(trial.get("attempts", ""), f"Trial {number} number of trials", 1),
+            "success": trial.get("success", ""),
+            "clarifications": count(trial.get("clarifications", ""),
+                                    f"Trial {number} clarification count", 0),
+            "notes": text(trial.get("notes", ""), f"Trial {number} notes"),
+        })
+    ratings = value.get("ratings")
+    if not isinstance(ratings, dict) or set(ratings) != {key for key, _ in SURVEY_RATINGS}:
+        raise ValueError("Survey ratings are missing or contain unknown questions.")
+    clean_ratings = {}
+    for key, _ in SURVEY_RATINGS:
+        scores = ratings[key]
+        if not isinstance(scores, list) or len(scores) != len(SURVEY_TRIALS) or any(
+                score != "" and (type(score) is not int or not 1 <= score <= 7) for score in scores):
+            raise ValueError(f"Ratings for {key} must be 1-7 or blank for each trial.")
+        clean_ratings[key] = list(scores)
+    return {"trials": clean_trials, "overall": text(value.get("overall", ""), "Overall response"),
+            "ratings": clean_ratings}
+
+
 class Conflict(ValueError):
     pass
 
@@ -67,7 +132,10 @@ class Store:
 
     def read(self, session_id: str) -> dict[str, Any]:
         with self.lock:
-            return json.loads(self.path(session_id).read_text(encoding="utf-8"))
+            session = json.loads(self.path(session_id).read_text(encoding="utf-8"))
+            # Sessions created before the survey existed get an empty one.
+            session.setdefault("survey", empty_survey())
+            return session
 
     def write(self, session: dict[str, Any]) -> None:
         self.write_json(self.path(session["id"]), session)
@@ -99,7 +167,7 @@ class Store:
             "written_consent_confirmed": False, "audio_permission": False,
             "video_permission": False, "entry_mode": "retrospective",
             "study_started_at": "", "status": "in_progress", "notes": "",
-            "events": [], "feedback": "",
+            "events": [], "feedback": "", "survey": empty_survey(),
         }
         with self.lock:
             self.write(session)
@@ -128,6 +196,7 @@ class Store:
                 raise ValueError("An anonymous participant code is required.")
             if result["study_started_at"]:
                 timestamp(result["study_started_at"])
+            result["survey"] = survey(data.get("survey", old["survey"]))
             for field in ("written_consent_confirmed", "audio_permission", "video_permission"):
                 value = data.get(field, old[field])
                 if not isinstance(value, bool):
@@ -226,6 +295,13 @@ class Store:
             self.path(session_id).unlink()
 
 
+def spreadsheet_safe(row: dict[str, Any]) -> dict[str, Any]:
+    """Prevent spreadsheet formula execution. Exact text stays available in JSON."""
+    return {key: "'" + value if isinstance(value, str) and
+            value.lstrip().startswith(("=", "+", "-", "@")) else value
+            for key, value in row.items()}
+
+
 def csv_export(session: dict[str, Any]) -> str:
     """One row per event; preserve session details even when there are no events."""
     columns = [
@@ -241,11 +317,30 @@ def csv_export(session: dict[str, Any]) -> str:
         row = {key: session.get(key, "") for key in columns[:10]}
         row.update(session_id=session["id"], condition_order=" > ".join(session["condition_order"]))
         row.update(event)
-        # Prevent spreadsheet formula execution. Exact text stays available in JSON.
-        row = {key: "'" + value if isinstance(value, str) and
-               value.lstrip().startswith(("=", "+", "-", "@")) else value
-               for key, value in row.items()}
-        writer.writerow(row)
+        writer.writerow(spreadsheet_safe(row))
+    return stream.getvalue()
+
+
+def survey_csv_export(session: dict[str, Any]) -> str:
+    """One row per survey trial (long format for analysis)."""
+    columns = ["session_id", "participant_id", "trial", "condition", "task", "attempts",
+               "success", "clarifications", "trial_notes",
+               *(key for key, _ in SURVEY_RATINGS), "overall"]
+    stream = io.StringIO(newline="")
+    writer = csv.DictWriter(stream, fieldnames=columns)
+    writer.writeheader()
+    data = session.get("survey") or empty_survey()
+    for index, (condition, task) in enumerate(SURVEY_TRIALS):
+        trial = data["trials"][index]
+        row = {
+            "session_id": session["id"], "participant_id": session["participant_id"],
+            "trial": index + 1, "condition": condition, "task": task,
+            "attempts": trial["attempts"], "success": trial["success"],
+            "clarifications": trial["clarifications"], "trial_notes": trial["notes"],
+            "overall": data["overall"],
+            **{key: data["ratings"][key][index] for key, _ in SURVEY_RATINGS},
+        }
+        writer.writerow(spreadsheet_safe(row))
     return stream.getvalue()
 
 
@@ -260,7 +355,7 @@ def make_server(store: Store, port: int = 8765) -> ThreadingHTTPServer:
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Study-API-Version", "2")
+            self.send_header("X-Study-API-Version", "3")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; connect-src 'self'; "
@@ -301,7 +396,7 @@ def make_server(store: Store, port: int = 8765) -> ThreadingHTTPServer:
                     if self.command == "POST":
                         self.json_reply(201, store.create(data.get("participant_id")))
                         return
-                match = re.fullmatch(r"/api/sessions/([a-f0-9]{32})(?:/(export.csv|export.json|move))?", path)
+                match = re.fullmatch(r"/api/sessions/([a-f0-9]{32})(?:/(export.csv|export.json|survey.csv|move))?", path)
                 if match:
                     session_id, export = match.groups()
                     if self.command == "POST" and export == "move":
@@ -318,6 +413,9 @@ def make_server(store: Store, port: int = 8765) -> ThreadingHTTPServer:
                         session = store.read(session_id)
                         if export == "export.csv":
                             self.reply(200, csv_export(session).encode("utf-8-sig"),
+                                       "text/csv; charset=utf-8")
+                        elif export == "survey.csv":
+                            self.reply(200, survey_csv_export(session).encode("utf-8-sig"),
                                        "text/csv; charset=utf-8")
                         else:
                             self.json_reply(200, session)

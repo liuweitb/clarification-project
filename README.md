@@ -35,8 +35,10 @@ commands below, replace `<FOLLOWER_PORT>` and `<LEADER_PORT>` with your ports.
 
 ### 3. Set motor IDs (once per new arm)
 
-Skip this step if the arms were already assembled and configured. Otherwise
-connect the motors one at a time, as prompted:
+**Skip this step if the arm is pre-assembled** (most kits already have IDs 1–6).
+Running it with the whole chain connected renames the first motor it finds and
+creates a duplicate ID ("Parsing error"). Only for new motors: when prompted,
+connect **exactly one** motor to the board, press Enter, then move on to the next:
 
 ```bash
 uv run lerobot-setup-motors --robot.type=so101_follower --robot.port=<FOLLOWER_PORT>
@@ -93,5 +95,6 @@ Optional flags:
 | `Permission denied: '/dev/ttyACM0'` | Join the `dialout` group (step 1) and log in again. |
 | `No module named 'scservo_sdk'` | Install the `feetech` extra (step 1). |
 | `Missing motor IDs` / `Incorrect status packet` | Check the power and the daisy-chain cables, and confirm the ports (step 2). |
+| `Parsing error` during `lerobot-setup-motors` | More than one motor was connected, so two motors may now share an ID. Connect only the affected motor and set it up again. |
 | Arms are swapped | The ports changed; run `lerobot-find-port` again. |
 | Port `8765` already in use | Foxglove display mode (`--display_mode=foxglove`) and the study GUI both use 8765 by default; run the GUI with `--port 8766`. |

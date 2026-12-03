@@ -30,7 +30,7 @@
     <li>Obtain written consent separately. Recordings are handled outside this app.</li>
     <li>Keep participants outside the robot’s reach; this GUI does not stop or control the arm.</li>
     <li>Repeat each condition until the participant confirms the correct selection; record each attempt.</li>
-    <li>Ask feedback questions after all four conditions. Use your advisor-approved questionnaire; responses may be skipped.</li>
+    <li>Complete the user study survey after all four trials; responses may be skipped.</li>
     <li>Debrief participants about Wizard-of-Oz control if used.</li>
   </ul></section>
 </aside>
@@ -93,6 +93,18 @@
     <p class="hint">Click Edit to correct any event, including its time and instruction text. Delete removes it from the current record. Exports contain saved changes only.</p>
     <div class="table-scroll"><table><thead><tr><th>Event time</th><th>Condition / event</th><th>Record</th><th>Actions</th></tr></thead><tbody id="events"></tbody></table></div>
   </section>
+  <section><div class="section-heading"><h2>User study survey</h2>
+      <a id="survey-export" download="survey.csv">Download survey CSV</a></div>
+    <p class="hint">Complete after all four trials. Leave any item blank if skipped or not answered; blanks are not scored as zero.</p>
+    <form id="survey-form">
+      <h3>Trial results</h3>
+      <div class="table-scroll"><table class="survey-table"><thead><tr><th>Trial / task</th><th>Number of trials</th><th>Succeeded?</th><th>Clarifications<br><span class="hint">verbal: # questions · pointing: # points</span></th><th>Notes</th></tr></thead><tbody id="survey-trials"></tbody></table></div>
+      <label>How do you feel about the overall study? Do you understand each condition?<textarea id="survey-overall" rows="3" maxlength="20000" placeholder="Participant’s verbatim response"></textarea></label>
+      <h3>Ratings (1–7)</h3>
+      <div class="table-scroll"><table class="survey-table"><thead><tr><th>Question</th><th>Trial 1</th><th>Trial 2</th><th>Trial 3</th><th>Trial 4</th></tr></thead><tbody id="survey-ratings"></tbody></table></div>
+      <button>Save survey</button>
+    </form>
+  </section>
   <section id="questionnaire-section"><div class="section-heading"><h2>Post-study questionnaire</h2>
     <a id="questionnaire-export" download="questionnaire.csv">Download questionnaire CSV</a></div>
     <p>Enter your approved questionnaire after all four conditions. Add one entry per question and condition. You can edit entries later; no scores or answers are inferred.</p>
@@ -109,9 +121,8 @@
     </form>
     <div class="table-scroll"><table><thead><tr><th>Condition / question</th><th>Scale / response</th><th>Actions</th></tr></thead><tbody id="questionnaire-rows"></tbody></table></div>
   </section>
-  <section><h2>Additional post-study feedback</h2>
-    <p>Enter responses after all four conditions. The protocol does not include final questionnaire items or scale anchors, so this app does not invent or score them.</p>
-    <form id="feedback-form"><label>Approved question wording, condition, and verbatim response<textarea id="feedback" rows="5" maxlength="20000" placeholder="Record question text and responses here. Mark skipped or missing responses explicitly; do not score them as zero."></textarea></label><button>Save feedback</button></form>
+  <section><h2>Additional feedback</h2>
+    <form id="feedback-form"><label>Other comments or verbatim responses<textarea id="feedback" rows="4" maxlength="20000" placeholder="Anything not captured by the survey above."></textarea></label><button>Save feedback</button></form>
   </section>
 </article>
 </main>

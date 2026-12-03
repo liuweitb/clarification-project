@@ -48,6 +48,18 @@ def main() -> None:
                 page.locator("#outcome").select_option("incorrect")
                 page.locator("#save-event").click()
                 expect(page.locator("#events tr")).to_have_count(2)
+                page.locator("#survey-attempts-1").fill("1")
+                page.locator("#survey-success-1").select_option("yes")
+                page.locator("#survey-clarifications-1").fill("4")
+                page.locator("#survey-overall").fill("I think I kind of get it.")
+                page.locator("#survey-trust-1").select_option("6")
+                page.locator("#survey-likeability-3").select_option("2")
+                page.locator("#survey-form > button").click()
+                expect(page.locator("#message")).to_contain_text("Saved locally")
+                survey = store.read(store.sessions()[0]["id"])["survey"]
+                assert survey["trials"][1] == {"attempts": 1, "success": "yes", "clarifications": 4, "notes": ""}
+                assert survey["ratings"]["trust"] == ["", 6, "", ""]
+                assert survey["ratings"]["likeability"][3] == 2
                 page.locator("#feedback").fill("Approved question: [sample]. Response: skipped.")
                 page.locator("#feedback-form button").click()
                 expect(page.locator("#message")).to_contain_text("Saved locally")
@@ -75,6 +87,9 @@ def main() -> None:
                 page.locator("#sessions .open-session").first.click()
                 expect(page.locator("#events tr")).to_have_count(2)
                 expect(page.locator("#feedback")).to_have_value(saved["feedback"])
+                expect(page.locator("#survey-trust-1")).to_have_value("6")
+                expect(page.locator("#survey-overall")).to_have_value("I think I kind of get it.")
+                page.locator("#survey-form").screenshot(path="/tmp/survey.png")
                 expect(page.locator("#questionnaire-rows")).to_contain_text("skipped:")
                 with page.expect_download() as questionnaire_download:
                     page.locator("#questionnaire-export").click()

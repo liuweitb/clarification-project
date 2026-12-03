@@ -54,18 +54,25 @@ port: it has no user authentication and is intended for one trusted computer.
    timeline to correct records, including timestamps, conditions, and text.
    The timeline sorts by event time. Session details and feedback have separate
    Save buttons. Unsaved forms warn before leaving; drafts are not persisted.
-7. Collect questionnaire/survey responses after all four conditions. In
-   **Post-study questionnaire**, enter one record per question and condition:
-   exact question wording, condition (or overall study), rating/free-text type,
-   actual scale/anchors, response status, and verbatim answer. **Save questionnaire
-   entry** stores it locally. Use Edit/Delete to correct entries; reopen the session
-   to continue later. Skipped and missing responses have blank answers, not zero.
-   **Download questionnaire CSV** exports one row per entry; JSON includes all entries
-   and their entry/modification timestamps. Older sessions remain compatible.
-   Additional narrative feedback stays in its separate field. The supplied
-   documents do not define final items/scale anchors, so the app does not invent
-   a validated questionnaire or compute scores. Mark the session completed when appropriate.
-8. Download **JSON** for the full editable structured record or **CSV** for
+7. After all four trials, fill in the **User study survey** and click
+   **Save survey**. It records, per trial (1: green on orange, no clarification;
+   2: orange on green, verbal; 3: orange on red, pointing; 4: yellow on purple +
+   green on yellow, combined): number of trials, success (yes/no), and the
+   clarification count (questions for verbal, points for pointing). It also records
+   the open-ended overall-study response and 1–7 ratings per trial for trust,
+   satisfaction, effort (1 = easiest), insecurity/stress/frustration, and
+   likeability. Blank means skipped and is never scored as zero. **Download survey
+   CSV** gives one row per trial.
+8. For any other approved questionnaire items, use **Post-study questionnaire**:
+   enter one record per question and condition: exact question wording, condition
+   (or overall study), rating/free-text type, actual scale/anchors, response status,
+   and verbatim answer. **Save questionnaire entry** stores it locally. Use
+   Edit/Delete to correct entries; reopen the session to continue later. Skipped and
+   missing responses have blank answers, not zero. **Download questionnaire CSV**
+   exports one row per entry; JSON includes all entries and their entry/modification
+   timestamps. Use **Additional feedback** for anything else. Mark the session
+   completed when appropriate.
+9. Download **JSON** for the full editable structured record or **CSV** for
    spreadsheet analysis (one row per event; session metadata and feedback repeat).
    Reopen sessions from the sidebar to edit in the GUI. JSON is also readable and
    editable with a text editor **while the server is stopped**; preserve its schema.

@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-from study_gui.server import Conflict, Store, csv_export, make_server, questionnaire_csv_export
+from study_gui.server import Conflict, Store, csv_export, make_server, questionnaire_csv_export, survey_csv_export
 
 
 def event(**changes):
@@ -155,6 +155,41 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(saved["events"][1]["text"], "=1+1")
         self.assertEqual(len(list(csv.DictReader(io.StringIO(csv_export(self.session))))), 1)
 
+    def test_survey_save_validate_and_export(self):
+        self.assertEqual(self.session["survey"]["trials"][0]["attempts"], "")
+        data = json.loads(json.dumps(self.session["survey"]))
+        data["trials"][1].update(attempts=1, success="yes", clarifications=4)
+        data["trials"][0].update(attempts=1, success="no", notes="=bad")
+        data["overall"] = "I think I kind of get it."
+        data["ratings"]["trust"] = [3, 5, 6, ""]
+        saved = self.store.update(self.session["id"], {"revision": 0, "survey": data})
+        self.assertEqual(Store(Path(self.temp.name)).read(saved["id"])["survey"], data)
+        rows = list(csv.DictReader(io.StringIO(survey_csv_export(saved))))
+        self.assertEqual(len(rows), 4)
+        self.assertEqual([r["condition"] for r in rows], ["none", "verbal", "pointing", "combined"])
+        self.assertEqual((rows[1]["success"], rows[1]["clarifications"], rows[1]["trust"]), ("yes", "4", "5"))
+        self.assertEqual(rows[0]["trial_notes"], "'=bad")
+        self.assertEqual(rows[3]["overall"], "I think I kind of get it.")
+        for bad in (
+            {**data, "trials": data["trials"][:3]},
+            {**data, "ratings": {**data["ratings"], "trust": [8, 1, 1, 1]}},
+            {**data, "ratings": {**data["ratings"], "trust": [True, 1, 1, 1]}},
+            {**data, "ratings": {**data["ratings"], "extra": [1, 1, 1, 1]}},
+            {**data, "trials": [{**data["trials"][0], "success": "maybe"}, *data["trials"][1:]]},
+            {**data, "trials": [{**data["trials"][0], "attempts": 0}, *data["trials"][1:]]},
+        ):
+            with self.assertRaises(ValueError):
+                self.store.update(saved["id"], {"revision": saved["revision"], "survey": bad})
+
+    def test_legacy_session_without_survey(self):
+        path = self.store.path(self.session["id"])
+        legacy = json.loads(path.read_text())
+        del legacy["survey"]
+        path.write_text(json.dumps(legacy))
+        reopened = self.store.read(self.session["id"])
+        self.assertEqual(len(reopened["survey"]["trials"]), 4)
+        self.store.update(self.session["id"], {"revision": 0, "notes": "ok"})
+
 
 class HTTPTests(unittest.TestCase):
     def setUp(self):
@@ -192,7 +227,7 @@ class HTTPTests(unittest.TestCase):
         with self.request(path, session, "PUT") as response:
             saved = json.load(response)
             self.assertEqual(saved["revision"], 1)
-        for export in ("export.json", "export.csv", "questionnaire.csv"):
+        for export in ("export.json", "export.csv", "questionnaire.csv", "survey.csv"):
             with self.request(path + "/" + export) as response:
                 self.assertEqual(response.status, 200)
         with self.assertRaises(HTTPError) as caught:

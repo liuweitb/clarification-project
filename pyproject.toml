@@ -6,5 +6,5 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "ffmpeg>=1.4",
-    "lerobot>=0.7.0",
+    "lerobot[core-scripts,feetech]>=0.7.0",
 ]

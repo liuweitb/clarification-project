@@ -7,6 +7,19 @@ const guidance = {
   verbal: "Researcher: the robot verbally identifies its intended object before selecting. Log its exact wording and any participant reply or correction.",
   combined: "Researcher: the robot both points and verbally identifies the intended object before selecting. Log both clarification events and the participant’s response."
 };
+const surveyTrials = [
+  ["none", "Put the green block on top of the orange block", ""],
+  ["verbal", "Put the orange block on top of the green block", "questions asked"],
+  ["pointing", "Put the orange block on top of the red block", "points made"],
+  ["combined", "Put the yellow block on top of the purple block and a green block on top of the yellow block", "questions + points"]
+];
+const surveyRatings = [
+  ["trust", "How much do you trust the robot to complete the task?", "1 = not at all · 7 = completely"],
+  ["satisfaction", "How satisfied were you with the process?", "1 = not at all · 7 = very"],
+  ["effort", "How hard is it to work to accomplish a level of performance?", "1 = easiest · 7 = hardest"],
+  ["frustration", "How insecure, stressed, frustrated, etc.?", "1 = not at all · 7 = very"],
+  ["likeability", "Likeability", "1 = not at all · 7 = very"]
+];
 let session = null, editing = null, editingQuestion = null, busy = false;
 const dirty = new Set();
 
@@ -66,6 +79,61 @@ async function refresh() {
     $("sessions").append(row);
   }
 }
+function field(tag, props = {}) {
+  const el = document.createElement(tag);
+  Object.assign(el, props);
+  return el;
+}
+function select(id, choices, value, label) {
+  const el = field("select", {id});
+  el.setAttribute("aria-label", label);
+  for (const [optionValue, text] of choices) el.append(field("option", {value: optionValue, textContent: text}));
+  el.value = String(value);
+  return el;
+}
+function cell(...children) { const td = document.createElement("td"); td.append(...children); return td; }
+function renderSurvey() {
+  const data = session.survey;
+  $("survey-overall").value = data.overall;
+  $("survey-trials").replaceChildren();
+  surveyTrials.forEach(([condition, task, unit], i) => {
+    const trial = data.trials[i], row = document.createElement("tr");
+    const title = field("div", {textContent: `Trial ${i + 1} · ${labels[condition]}`, className: "survey-title"});
+    row.append(
+      cell(title, field("div", {textContent: task, className: "hint"})),
+      cell(Object.assign(field("input", {id: `survey-attempts-${i}`, type: "number", min: 1, step: 1, value: trial.attempts}), {ariaLabel: `Trial ${i + 1} number of trials`})),
+      cell(select(`survey-success-${i}`, [["", "—"], ["yes", "Yes"], ["no", "No"]], trial.success, `Trial ${i + 1} succeeded`)),
+      cell(unit ? Object.assign(field("input", {id: `survey-clarifications-${i}`, type: "number", min: 0, step: 1, value: trial.clarifications, placeholder: unit}), {ariaLabel: `Trial ${i + 1} ${unit}`})
+                : field("span", {textContent: "n/a", className: "hint"})),
+      cell(Object.assign(field("input", {id: `survey-notes-${i}`, maxLength: 20000, value: trial.notes}), {ariaLabel: `Trial ${i + 1} notes`}))
+    );
+    $("survey-trials").append(row);
+  });
+  $("survey-ratings").replaceChildren();
+  const scale = [["", "—"], ...[1, 2, 3, 4, 5, 6, 7].map((n) => [String(n), String(n)])];
+  for (const [key, question, anchors] of surveyRatings) {
+    const row = document.createElement("tr");
+    row.append(cell(field("div", {textContent: question, className: "survey-title"}), field("div", {textContent: anchors, className: "hint"})));
+    surveyTrials.forEach((_, i) => row.append(cell(select(`survey-${key}-${i}`, scale, data.ratings[key][i], `${question} Trial ${i + 1}`))));
+    $("survey-ratings").append(row);
+  }
+}
+function number(value) { return value === "" ? "" : Number(value); }
+function readSurvey() {
+  for (const input of $("survey-form").querySelectorAll("input[type=number]")) {
+    if (!input.checkValidity()) throw new Error(`${input.ariaLabel}: enter a whole number (${input.min} or more) or leave blank.`);
+  }
+  return {
+    overall: $("survey-overall").value,
+    trials: surveyTrials.map(([, , unit], i) => ({
+      attempts: number($(`survey-attempts-${i}`).value),
+      success: $(`survey-success-${i}`).value,
+      clarifications: unit ? number($(`survey-clarifications-${i}`).value) : "",
+      notes: $(`survey-notes-${i}`).value
+    })),
+    ratings: Object.fromEntries(surveyRatings.map(([key]) => [key, surveyTrials.map((_, i) => number($(`survey-${key}-${i}`).value))]))
+  };
+}
 function clearEvent() {
   editing = null;
   $("event-form").reset();
@@ -95,10 +163,12 @@ function openSession(value) {
   $("video").checked = session.video_permission;
   $("notes").value = session.notes;
   $("feedback").value = session.feedback;
+  renderSurvey();
   renderOrder();
   $("json-export").href = `/api/sessions/${session.id}/export.json`;
   $("csv-export").href = `/api/sessions/${session.id}/export.csv`;
   $("questionnaire-export").href = `/api/sessions/${session.id}/questionnaire.csv`;
+  $("survey-export").href = `/api/sessions/${session.id}/survey.csv`;
   clearEvent(); clearQuestion(); renderEvents(); renderQuestionnaire();
   message(`Opened ${session.participant_id}. Saved revision ${session.revision}.`);
 }
@@ -215,7 +285,7 @@ function renderQuestionnaire() {
     row.append(actions); $("questionnaire-rows").append(row);
   }
 }
-for (const id of ["details-form", "event-form", "feedback-form", "questionnaire-form"]) {
+for (const id of ["details-form", "event-form", "survey-form", "questionnaire-form", "feedback-form"]) {
   $(id).addEventListener("input", () => { dirty.add(id); message("Unsaved changes — use the form’s Save button."); });
   $(id).addEventListener("change", () => dirty.add(id));
 }
@@ -258,6 +328,11 @@ $("event-form").addEventListener("submit", async (e) => {
 $("cancel-edit").addEventListener("click", () => {
   if (!dirty.has("event-form") || confirm("Discard the unsaved event form?")) clearEvent();
 });
+$("survey-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try { await save({survey: readSurvey()}, "survey-form"); }
+  catch (error) { message(error.message, true); }
+});
 $("feedback-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   try { await save({feedback: $("feedback").value}, "feedback-form"); }
@@ -285,7 +360,7 @@ $("questionnaire-form").addEventListener("submit", async (e) => {
 $("refresh").addEventListener("click", () => refresh().catch((e) => message(e.message, true)));
 $("delete-session").addEventListener("click", async () => {
   if (!session || busy) return;
-  if (!confirm(`Permanently delete session ${session.participant_id}, including all saved events, notes, and feedback? Unsaved changes will also be discarded. This cannot be undone. Downloaded exports and external recordings will remain.`)) return;
+  if (!confirm(`Permanently delete session ${session.participant_id}, including all saved events, notes, survey, and feedback? Unsaved changes will also be discarded. This cannot be undone. Downloaded exports and external recordings will remain.`)) return;
   busy = true;
   try {
     await api(`/api/sessions/${session.id}`, "DELETE", {revision: session.revision});

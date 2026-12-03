@@ -1,374 +1,242 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const labels = {none: "No clarification", pointing: "Pointing only", verbal: "Verbal only", combined: "Pointing + verbal"};
-const guidance = {
-  none: "Researcher: the robot selects without clarification. Log the instruction, selection attempt, and participant-confirmed outcome.",
-  pointing: "Researcher: the robot points before selecting. Log the pointing event and any participant reply or correction, then the selection and outcome.",
-  verbal: "Researcher: the robot verbally identifies its intended object before selecting. Log its exact wording and any participant reply or correction.",
-  combined: "Researcher: the robot both points and verbally identifies the intended object before selecting. Log both clarification events and the participant’s response."
-};
-const surveyTrials = [
-  ["none", "Put the green block on top of the orange block", ""],
-  ["verbal", "Put the orange block on top of the green block", "questions asked"],
-  ["pointing", "Put the orange block on top of the red block", "points made"],
-  ["combined", "Put the yellow block on top of the purple block and a green block on top of the yellow block", "questions + points"]
-];
-const surveyRatings = [
-  ["trust", "How much do you trust the robot to complete the task?", "1 = not at all · 7 = completely"],
-  ["satisfaction", "How satisfied were you with the process?", "1 = not at all · 7 = very"],
-  ["effort", "How hard is it to work to accomplish a level of performance?", "1 = easiest · 7 = hardest"],
-  ["frustration", "How insecure, stressed, frustrated, etc.?", "1 = not at all · 7 = very"],
-  ["likeability", "Likeability", "1 = not at all · 7 = very"]
-];
-let session = null, editing = null, editingQuestion = null, busy = false;
-const dirty = new Set();
 
-function message(value, error = false) {
-  $("message").textContent = value;
+const CONDITIONS = {
+  none: {label: "No clarification", description: "The robot selects without clarifying.", unit: ""},
+  pointing: {label: "Pointing", description: "The robot points at the object before selecting.", unit: "Points"},
+  verbal: {label: "Verbal", description: "The robot verbally names the object before selecting.", unit: "Clarifications"},
+  combined: {label: "Pointing + verbal", description: "The robot points and verbally names the object before selecting.", unit: "Clarifications"}
+};
+const SAMPLE_TASKS = [
+  "Pick up the green block.",
+  "Put the orange block on top of the red block.",
+  "Put the yellow block on top of the purple block and the green block on top of the yellow block.",
+  "Stack the red, orange, and yellow blocks, with red on the bottom and yellow on top."
+];
+const RATINGS = [
+  ["trust", "How much do you trust the robot to complete the task?", "1 not at all · 7 completely"],
+  ["satisfaction", "How satisfied were you with the process?", "1 not at all · 7 very"],
+  ["effort", "How hard is it to work to accomplish a level of performance?", "1 easiest · 7 hardest"],
+  ["frustration", "How insecure, stressed, frustrated, etc.?", "1 not at all · 7 very"],
+  ["likeability", "Likeability", "1 not at all · 7 very"]
+];
+
+let session = null, active = null, timer = null, saving = false, pending = false, failed = false;
+
+function message(text, error = false) {
+  $("message").textContent = text;
   $("message").classList.toggle("error", error);
 }
 async function api(path, method = "GET", body) {
-  const response = await fetch(path, {method, headers: {"Content-Type": "application/json"}, body: body === undefined ? undefined : JSON.stringify(body)});
-  if (response.headers.get("X-Study-API-Version") !== "3") {
-    throw new Error("The running server is outdated or this is the wrong server. In the GUI server terminal, press Ctrl+C, restart with: uv run --no-project python main.py --no-browser, then refresh this page. Reopen the session to check its saved state.");
-  }
-  if (!response.headers.get("Content-Type")?.includes("application/json")) {
-    throw new Error(`The server returned a non-JSON response (HTTP ${response.status}). Restart the GUI server and refresh this page.`);
+  const response = await fetch(path, {method, headers: {"Content-Type": "application/json"},
+    body: body === undefined ? undefined : JSON.stringify(body)});
+  if (response.headers.get("X-Study-API-Version") !== "4") {
+    throw new Error("The server is outdated. Restart it (Ctrl+C, then python main.py) and refresh this page.");
   }
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
   return data;
 }
-function localTime(iso) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
 }
-function isoTime(value) { return value ? new Date(value).toISOString() : ""; }
-function markSaved(form) { dirty.delete(form); }
-function canLeave() { return !dirty.size || confirm("There are unsaved form changes. Discard them?"); }
-function button(label, action, className = "secondary") {
-  const el = document.createElement("button");
-  el.type = "button"; el.textContent = label; el.className = className;
-  el.addEventListener("click", action); return el;
+const unsaved = () => timer !== null || saving || pending || failed;
+
+// ---- Autosave: every edit updates `session`, then saves after a short pause. ----
+function scheduleSave(delay = 500) {
+  clearTimeout(timer);
+  message("Saving…");
+  timer = setTimeout(() => { timer = null; flush(); }, delay);
 }
+async function flush() {
+  if (saving) { pending = true; return; }
+  saving = true;
+  try {
+    const saved = await api(`/api/sessions/${session.id}`, "PUT", session);
+    session.revision = saved.revision;
+    failed = false;
+    message(`Saved ${new Date(saved.updated_at).toLocaleTimeString()}`);
+    renderTabs(); refresh();
+  } catch (e) {
+    failed = true;
+    message(`Not saved: ${e.message}`, true);
+  } finally {
+    saving = false;
+    if (pending) { pending = false; flush(); }
+  }
+}
+
+// ---- Sessions ----
 async function refresh() {
   const items = await api("/api/sessions");
-  $("sessions").replaceChildren();
-  for (const [index, item] of items.entries()) {
-    const row = document.createElement("div"); row.className = "session-row";
-    const open = button(`${item.participant_id} · ${item.status}\n${new Date(item.updated_at).toLocaleString()}`, async () => {
-      if (busy || !canLeave()) return;
+  $("sessions").replaceChildren(...items.map((item) => {
+    const b = el("button", {type: "button", className: "session" + (item.id === session?.id ? " current" : ""),
+      textContent: `${item.participant_id} · ${item.status.replace("_", " ")}`});
+    b.addEventListener("click", async () => {
+      if (unsaved() && !confirm("Changes are still saving or failed to save. Leave anyway?")) return;
       try { openSession(await api(`/api/sessions/${item.id}`)); } catch (e) { message(e.message, true); }
     });
-    open.classList.add("open-session");
-    row.append(open);
-    for (const [direction, label, disabled] of [["up", "↑", index === 0], ["down", "↓", index === items.length - 1]]) {
-      const move = button(label, async () => {
-        if (busy) return;
-        busy = true;
-        try {
-          await api(`/api/sessions/${item.id}/move`, "POST", {direction});
-          await refresh(); message("Session list order saved.");
-        } catch (e) { message(e.message, true); } finally { busy = false; }
-      });
-      move.disabled = disabled;
-      move.setAttribute("aria-label", `Move ${item.participant_id} ${direction}`);
-      row.append(move);
-    }
-    $("sessions").append(row);
-  }
-}
-function field(tag, props = {}) {
-  const el = document.createElement(tag);
-  Object.assign(el, props);
-  return el;
-}
-function select(id, choices, value, label) {
-  const el = field("select", {id});
-  el.setAttribute("aria-label", label);
-  for (const [optionValue, text] of choices) el.append(field("option", {value: optionValue, textContent: text}));
-  el.value = String(value);
-  return el;
-}
-function cell(...children) { const td = document.createElement("td"); td.append(...children); return td; }
-function renderSurvey() {
-  const data = session.survey;
-  $("survey-overall").value = data.overall;
-  $("survey-trials").replaceChildren();
-  surveyTrials.forEach(([condition, task, unit], i) => {
-    const trial = data.trials[i], row = document.createElement("tr");
-    const title = field("div", {textContent: `Trial ${i + 1} · ${labels[condition]}`, className: "survey-title"});
-    row.append(
-      cell(title, field("div", {textContent: task, className: "hint"})),
-      cell(Object.assign(field("input", {id: `survey-attempts-${i}`, type: "number", min: 1, step: 1, value: trial.attempts}), {ariaLabel: `Trial ${i + 1} number of trials`})),
-      cell(select(`survey-success-${i}`, [["", "—"], ["yes", "Yes"], ["no", "No"]], trial.success, `Trial ${i + 1} succeeded`)),
-      cell(unit ? Object.assign(field("input", {id: `survey-clarifications-${i}`, type: "number", min: 0, step: 1, value: trial.clarifications, placeholder: unit}), {ariaLabel: `Trial ${i + 1} ${unit}`})
-                : field("span", {textContent: "n/a", className: "hint"})),
-      cell(Object.assign(field("input", {id: `survey-notes-${i}`, maxLength: 20000, value: trial.notes}), {ariaLabel: `Trial ${i + 1} notes`}))
-    );
-    $("survey-trials").append(row);
-  });
-  $("survey-ratings").replaceChildren();
-  const scale = [["", "—"], ...[1, 2, 3, 4, 5, 6, 7].map((n) => [String(n), String(n)])];
-  for (const [key, question, anchors] of surveyRatings) {
-    const row = document.createElement("tr");
-    row.append(cell(field("div", {textContent: question, className: "survey-title"}), field("div", {textContent: anchors, className: "hint"})));
-    surveyTrials.forEach((_, i) => row.append(cell(select(`survey-${key}-${i}`, scale, data.ratings[key][i], `${question} Trial ${i + 1}`))));
-    $("survey-ratings").append(row);
-  }
-}
-function number(value) { return value === "" ? "" : Number(value); }
-function readSurvey() {
-  for (const input of $("survey-form").querySelectorAll("input[type=number]")) {
-    if (!input.checkValidity()) throw new Error(`${input.ariaLabel}: enter a whole number (${input.min} or more) or leave blank.`);
-  }
-  return {
-    overall: $("survey-overall").value,
-    trials: surveyTrials.map(([, , unit], i) => ({
-      attempts: number($(`survey-attempts-${i}`).value),
-      success: $(`survey-success-${i}`).value,
-      clarifications: unit ? number($(`survey-clarifications-${i}`).value) : "",
-      notes: $(`survey-notes-${i}`).value
-    })),
-    ratings: Object.fromEntries(surveyRatings.map(([key]) => [key, surveyTrials.map((_, i) => number($(`survey-${key}-${i}`).value))]))
-  };
-}
-function clearEvent() {
-  editing = null;
-  $("event-form").reset();
-  $("event-time").value = session.entry_mode === "live" ? localTime(new Date().toISOString()) : "";
-  $("source").value = session.entry_mode;
-  $("event-heading").textContent = "Add interaction event";
-  $("save-event").textContent = "Save event";
-  markSaved("event-form");
-  showGuidance();
-}
-function showGuidance() {
-  const condition = $("condition").value;
-  $("condition-guidance").textContent = guidance[condition] || "";
-  for (const element of $("condition-order").querySelectorAll("[data-condition]")) {
-    element.classList.toggle("active", element.dataset.condition === condition);
-  }
+    return b;
+  }));
 }
 function openSession(value) {
-  session = value; dirty.clear();
+  clearTimeout(timer); timer = null; failed = false; pending = false;
+  session = value;
+  active = session.condition_order[0];
   $("empty").hidden = true; $("workspace").hidden = false;
   $("participant").value = session.participant_id;
-  $("entry-mode").value = session.entry_mode;
-  $("study-start").value = localTime(session.study_started_at);
   $("status").value = session.status;
   $("consent").checked = session.written_consent_confirmed;
   $("audio").checked = session.audio_permission;
   $("video").checked = session.video_permission;
   $("notes").value = session.notes;
-  $("feedback").value = session.feedback;
-  renderSurvey();
-  renderOrder();
+  $("survey-overall").value = session.survey.overall;
+  $("survey-comments").value = session.survey.comments;
   $("json-export").href = `/api/sessions/${session.id}/export.json`;
-  $("csv-export").href = `/api/sessions/${session.id}/export.csv`;
-  $("questionnaire-export").href = `/api/sessions/${session.id}/questionnaire.csv`;
+  $("json-export").download = `${session.participant_id}.json`;
+  $("attempts-export").href = `/api/sessions/${session.id}/instructions.csv`;
+  $("attempts-export").download = `${session.participant_id}_instructions.csv`;
   $("survey-export").href = `/api/sessions/${session.id}/survey.csv`;
-  clearEvent(); clearQuestion(); renderEvents(); renderQuestionnaire();
-  message(`Opened ${session.participant_id}. Saved revision ${session.revision}.`);
+  $("survey-export").download = `${session.participant_id}_survey.csv`;
+  updateConsent(); renderTabs(); renderAttempts(); renderRatings(); refresh();
+  message(`Opened ${session.participant_id}`);
 }
-function renderOrder() {
-  const selected = $("condition").value;
-  $("condition-order").replaceChildren();
-  $("condition").replaceChildren();
-  session.condition_order.forEach((condition, index) => {
-    const option = document.createElement("option"); option.value = condition;
-    option.textContent = `${index + 1}. ${labels[condition]}`; $("condition").append(option);
-    const card = document.createElement("div");
-    const el = button(`${index + 1}. ${labels[condition]}`, () => {
-      $("condition").value = condition; dirty.add("event-form"); showGuidance();
+function updateConsent() {
+  $("study").disabled = !session.written_consent_confirmed;
+  $("consent-warning").hidden = session.written_consent_confirmed;
+}
+
+// ---- Trials ----
+function renderTabs() {
+  $("tabs").replaceChildren(...session.condition_order.map((condition, i) => {
+    const items = session.trials[condition];
+    const done = items.some((a) => a.outcome === "correct");
+    const status = done ? "✓ done" : items.length ? `${items.length} instruction${items.length > 1 ? "s" : ""}` : "";
+    const tab = el("button", {type: "button", className: "tab" + (condition === active ? " active" : "")},
+      el("strong", {textContent: `Trial ${i + 1}`}), ` ${CONDITIONS[condition].label}`,
+      el("span", {className: "tab-status" + (done ? " done" : ""), textContent: status}));
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", condition === active);
+    tab.addEventListener("click", () => { active = condition; renderTabs(); renderAttempts(); });
+    return tab;
+  }));
+  const index = session.condition_order.indexOf(active);
+  $("move-earlier").disabled = index === 0;
+  $("move-later").disabled = index === session.condition_order.length - 1;
+}
+function renderAttempts() {
+  const info = CONDITIONS[active];
+  $("condition-description").textContent = `${info.description} For each instruction, count the robot’s attempts until it picks the right object.`;
+  $("clar-heading").textContent = info.unit;
+  $("clar-heading").hidden = !info.unit;
+  const items = session.trials[active];
+  const toCount = (min) => (v) => v === "" ? "" : Math.max(min, Math.floor(Number(v)));
+  $("attempts").replaceChildren(...items.map((item, i) => {
+    const edit = (key, parse = (v) => v) => (e) => {
+      item[key] = parse(e.target.value);
+      scheduleSave(key === "outcome" ? 0 : 600);
+    };
+    const labelled = (node, label) => { node.setAttribute("aria-label", `Instruction ${i + 1} ${label}`); return node; };
+    const number = (key, min, label) => {
+      const input = labelled(el("input", {type: "number", min, step: 1, value: item[key] ?? ""}), label);
+      input.addEventListener("input", edit(key, toCount(min)));
+      return el("td", {className: "count"}, input);
+    };
+    const instruction = labelled(el("textarea", {rows: 2, maxLength: 20000, value: item.instruction,
+      placeholder: "Type the participant’s instruction in their own words"}), "text");
+    instruction.addEventListener("input", edit("instruction"));
+    const outcome = labelled(el("select", {}, ...[["", "—"], ["correct", "✓ Correct object"], ["incorrect", "✗ Never correct"]]
+      .map(([value, text]) => el("option", {value, textContent: text}))), "result");
+    outcome.value = item.outcome;
+    outcome.addEventListener("change", (e) => { edit("outcome")(e); renderTabs(); });
+    const notes = labelled(el("input", {maxLength: 20000, value: item.notes}), "notes");
+    notes.addEventListener("input", edit("notes"));
+    const remove = labelled(el("button", {type: "button", className: "secondary small", textContent: "✕", title: "Delete instruction"}), "delete");
+    remove.addEventListener("click", () => {
+      if (!confirm(`Delete instruction ${i + 1}?`)) return;
+      items.splice(i, 1); renderAttempts(); renderTabs(); scheduleSave(0);
     });
-    el.dataset.condition = condition; card.append(el);
-    for (const [offset, label] of [[-1, "←"], [1, "→"]]) {
-      const move = button(label, async () => {
-        if (busy || !confirm("Change the saved condition order? Existing events keep their condition labels. Document any protocol deviation in notes.")) return;
-        const order = [...session.condition_order], target = index + offset;
-        [order[index], order[target]] = [order[target], order[index]];
-        try { await save({condition_order: order}); renderOrder(); }
-        catch (e) { message(e.message, true); }
-      });
-      move.disabled = index + offset < 0 || index + offset >= session.condition_order.length;
-      move.setAttribute("aria-label", `Move ${labels[condition]} ${offset < 0 ? "earlier" : "later"}`);
-      card.append(move);
-    }
-    $("condition-order").append(card);
+    const row = el("tr", {}, el("td", {className: "num", textContent: i + 1}), el("td", {}, instruction),
+      number("attempts", 1, "attempts"));
+    if (info.unit) row.append(number("clarifications", 0, info.unit.toLowerCase()));
+    row.append(el("td", {}, outcome), el("td", {}, notes), el("td", {}, remove));
+    return row;
+  }));
+}
+$("add-attempt").addEventListener("click", () => {
+  session.trials[active].push({id: crypto.randomUUID(), instruction: "", attempts: "", clarifications: "", outcome: "", notes: ""});
+  renderAttempts(); renderTabs(); scheduleSave(0);
+  const boxes = $("attempts").querySelectorAll("textarea");
+  boxes[boxes.length - 1].focus();
+});
+for (const [id, offset] of [["move-earlier", -1], ["move-later", 1]]) {
+  $(id).addEventListener("click", () => {
+    if (!confirm("Change this participant’s condition order? Note the reason under Notes / deviations.")) return;
+    const order = session.condition_order, i = order.indexOf(active);
+    [order[i], order[i + offset]] = [order[i + offset], order[i]];
+    renderTabs(); renderRatings(); scheduleSave(0);
   });
-  if (session.condition_order.includes(selected)) $("condition").value = selected;
-  showGuidance();
 }
-async function save(changes, form) {
-  if (busy) throw new Error("A save is already in progress. Please wait and try again.");
-  busy = true;
-  try {
-    session = await api(`/api/sessions/${session.id}`, "PUT", {...session, ...changes});
-    if (form) markSaved(form);
-    renderEvents(); renderQuestionnaire();
-    message(`Saved locally at ${new Date(session.updated_at).toLocaleTimeString()} · revision ${session.revision}`);
-    // A list refresh must not turn a successful save into an apparent failure.
-    refresh().catch(() => {});
-  } finally { busy = false; }
+
+// ---- Survey ----
+function renderRatings() {
+  $("ratings-head").replaceChildren(el("th", {textContent: "Question"}),
+    ...session.condition_order.map((c, i) => el("th", {}, `Trial ${i + 1}`, el("div", {className: "hint", textContent: CONDITIONS[c].label}))));
+  $("ratings").replaceChildren(...RATINGS.map(([key, question, anchors]) => el("tr", {},
+    el("td", {}, question, el("div", {className: "hint", textContent: anchors})),
+    ...session.condition_order.map((condition, i) => {
+      const s = el("select", {}, el("option", {value: "", textContent: "—"}),
+        ...[1, 2, 3, 4, 5, 6, 7].map((n) => el("option", {value: n, textContent: n})));
+      s.value = String(session.survey.ratings[key][condition]);
+      s.setAttribute("aria-label", `${question} Trial ${i + 1}`);
+      s.addEventListener("change", () => {
+        session.survey.ratings[key][condition] = s.value === "" ? "" : Number(s.value);
+        scheduleSave(0);
+      });
+      return el("td", {}, s);
+    }))));
 }
-function renderEvents() {
-  $("events").replaceChildren();
-  $("event-count").textContent = `${session.events.length} saved events`;
-  const ordered = [...session.events].sort((a, b) => new Date(a.occurred_at) - new Date(b.occurred_at));
-  for (const event of ordered) {
-    const row = document.createElement("tr");
-    const values = [
-      `${new Date(event.occurred_at).toLocaleString()}\n${event.source}`,
-      `${labels[event.condition]}\n${event.type.replaceAll("_", " ")}${event.attempt ? ` · attempt ${event.attempt}` : ""}`,
-      [event.text, event.object && `Object: ${event.object}`, event.outcome && `Outcome: ${event.outcome}`].filter(Boolean).join("\n")
-    ];
-    for (const value of values) { const td = document.createElement("td"); td.textContent = value; row.append(td); }
-    const actions = document.createElement("td");
-    actions.append(button("Edit", () => {
-      if (dirty.has("event-form") && !confirm("Discard the unsaved event form?")) return;
-      editing = event.id;
-      $("condition").value = event.condition; $("event-type").value = event.type;
-      $("event-time").value = localTime(event.occurred_at); $("source").value = event.source;
-      $("attempt").value = event.attempt; $("object").value = event.object;
-      $("outcome").value = event.outcome; $("event-text").value = event.text;
-      $("event-heading").textContent = "Edit interaction event"; $("save-event").textContent = "Save changes";
-      markSaved("event-form"); showGuidance(); $("event-heading").scrollIntoView({behavior: "smooth"});
-    }), button("Delete", async () => {
-      if (!confirm("Delete this event from the saved record? This cannot be undone.")) return;
-      try {
-        await save({events: session.events.filter((item) => item.id !== event.id)});
-        if (editing === event.id) clearEvent();
-      } catch (e) { message(e.message, true); }
-    }, "danger"));
-    row.append(actions); $("events").append(row);
-  }
+
+// ---- Simple field bindings ----
+const bindings = {
+  participant: (v) => { session.participant_id = v; },
+  status: (v) => { session.status = v; },
+  notes: (v) => { session.notes = v; },
+  "survey-overall": (v) => { session.survey.overall = v; },
+  "survey-comments": (v) => { session.survey.comments = v; }
+};
+for (const [id, apply] of Object.entries(bindings)) {
+  $(id).addEventListener("input", (e) => {
+    if (id === "participant" && !e.target.value.trim()) { message("Participant code cannot be empty.", true); return; }
+    apply(e.target.value); scheduleSave(id === "status" ? 0 : 600);
+  });
 }
-function questionStatus() {
-  const answered = $("question-status").value === "answered";
-  $("question-response").disabled = !answered;
-  $("question-response").required = answered;
+for (const [id, key] of [["consent", "written_consent_confirmed"], ["audio", "audio_permission"], ["video", "video_permission"]]) {
+  $(id).addEventListener("change", (e) => {
+    session[key] = e.target.checked;
+    if (id === "consent") updateConsent();
+    scheduleSave(0);
+  });
 }
-function clearQuestion() {
-  editingQuestion = null; $("questionnaire-form").reset();
-  $("save-question").textContent = "Save questionnaire entry";
-  markSaved("questionnaire-form"); questionStatus();
-}
-function renderQuestionnaire() {
-  $("questionnaire-rows").replaceChildren();
-  for (const item of session.questionnaire || []) {
-    const row = document.createElement("tr");
-    for (const value of [
-      `${labels[item.condition] || "Overall study"}\n${item.question}`,
-      `${item.kind === "likert" ? "Rating" : "Free text"}${item.scale ? ` · ${item.scale}` : ""}\n${item.response_status}: ${item.response}`
-    ]) {
-      const cell = document.createElement("td"); cell.textContent = value; row.append(cell);
-    }
-    const actions = document.createElement("td");
-    actions.append(button("Edit", () => {
-      if (dirty.has("questionnaire-form") && !confirm("Discard the unsaved questionnaire entry?")) return;
-      editingQuestion = item.id;
-      $("question-condition").value = item.condition; $("question-kind").value = item.kind;
-      $("question-wording").value = item.question; $("question-scale").value = item.scale;
-      $("question-status").value = item.response_status; $("question-response").value = item.response;
-      $("save-question").textContent = "Save questionnaire changes";
-      markSaved("questionnaire-form"); questionStatus();
-      $("questionnaire-form").scrollIntoView({behavior: "smooth"});
-    }), button("Delete", async () => {
-      if (!confirm("Delete this questionnaire entry?")) return;
-      try {
-        await save({questionnaire: session.questionnaire.filter((value) => value.id !== item.id)});
-        if (editingQuestion === item.id) clearQuestion();
-      } catch (e) { message(e.message, true); }
-    }, "danger"));
-    row.append(actions); $("questionnaire-rows").append(row);
-  }
-}
-for (const id of ["details-form", "event-form", "survey-form", "questionnaire-form", "feedback-form"]) {
-  $(id).addEventListener("input", () => { dirty.add(id); message("Unsaved changes — use the form’s Save button."); });
-  $(id).addEventListener("change", () => dirty.add(id));
-}
-$("condition").addEventListener("change", showGuidance);
+$("samples").replaceChildren(...SAMPLE_TASKS.map((task) => el("li", {textContent: `“${task}”`})));
+
 $("create-form").addEventListener("submit", async (e) => {
-  e.preventDefault(); if (busy || !canLeave()) return;
-  try { openSession(await api("/api/sessions", "POST", {participant_id: $("new-participant").value})); await refresh(); }
+  e.preventDefault();
+  if (unsaved() && !confirm("Changes are still saving or failed to save. Leave anyway?")) return;
+  try { openSession(await api("/api/sessions", "POST", {participant_id: $("new-participant").value})); $("create-form").reset(); }
   catch (error) { message(error.message, true); }
 });
-$("details-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  try {
-    await save({
-      participant_id: $("participant").value, entry_mode: $("entry-mode").value,
-      study_started_at: isoTime($("study-start").value), status: $("status").value,
-      written_consent_confirmed: $("consent").checked,
-      audio_permission: $("audio").checked, video_permission: $("video").checked,
-      notes: $("notes").value
-    }, "details-form");
-    if (!editing && !dirty.has("event-form")) $("source").value = session.entry_mode;
-    if (session.status === "withdrawn") message("Marked withdrawn. Data still exists: follow the approved deletion procedure.", true);
-  } catch (error) { message(error.message, true); }
-});
-$("event-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  try {
-    if (dirty.has("details-form")) throw new Error("Save session details first (including written consent).");
-    const event = {
-      id: editing || crypto.randomUUID(), condition: $("condition").value,
-      type: $("event-type").value, occurred_at: isoTime($("event-time").value),
-      source: $("source").value, attempt: $("attempt").value ? Number($("attempt").value) : "",
-      object: $("object").value, outcome: $("outcome").value, text: $("event-text").value
-    };
-    const events = editing ? session.events.map((item) => item.id === editing ? event : item) : [...session.events, event];
-    const condition = event.condition;
-    await save({events}, "event-form");
-    clearEvent(); $("condition").value = condition; showGuidance();
-  } catch (error) { message(error.message, true); }
-});
-$("cancel-edit").addEventListener("click", () => {
-  if (!dirty.has("event-form") || confirm("Discard the unsaved event form?")) clearEvent();
-});
-$("survey-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  try { await save({survey: readSurvey()}, "survey-form"); }
-  catch (error) { message(error.message, true); }
-});
-$("feedback-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  try { await save({feedback: $("feedback").value}, "feedback-form"); }
-  catch (error) { message(error.message, true); }
-});
-$("question-status").addEventListener("change", questionStatus);
-$("cancel-question").addEventListener("click", () => {
-  if (!dirty.has("questionnaire-form") || confirm("Discard the unsaved questionnaire entry?")) clearQuestion();
-});
-$("questionnaire-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  try {
-    if (dirty.has("details-form")) throw new Error("Save session details first (including written consent).");
-    const item = {
-      id: editingQuestion || crypto.randomUUID(), condition: $("question-condition").value,
-      kind: $("question-kind").value, question: $("question-wording").value,
-      scale: $("question-scale").value, response_status: $("question-status").value,
-      response: $("question-status").value === "answered" ? $("question-response").value : ""
-    };
-    const existing = session.questionnaire || [];
-    const questionnaire = editingQuestion ? existing.map((value) => value.id === editingQuestion ? item : value) : [...existing, item];
-    await save({questionnaire}, "questionnaire-form"); clearQuestion();
-  } catch (error) { message(error.message, true); }
-});
-$("refresh").addEventListener("click", () => refresh().catch((e) => message(e.message, true)));
 $("delete-session").addEventListener("click", async () => {
-  if (!session || busy) return;
-  if (!confirm(`Permanently delete session ${session.participant_id}, including all saved events, notes, survey, and feedback? Unsaved changes will also be discarded. This cannot be undone. Downloaded exports and external recordings will remain.`)) return;
-  busy = true;
+  if (!confirm(`Permanently delete session ${session.participant_id} and all its trials and survey answers? Downloaded exports are not affected.`)) return;
+  clearTimeout(timer); timer = null;
   try {
     await api(`/api/sessions/${session.id}`, "DELETE", {revision: session.revision});
-    session = null; editing = null; dirty.clear();
+    session = null; failed = false;
     $("workspace").hidden = true; $("empty").hidden = false;
-    message("Session deleted permanently. External exports and recordings were not removed.");
-    await refresh();
-  } catch (e) { message(e.message, true); } finally { busy = false; }
+    message("Session deleted."); refresh();
+  } catch (e) { message(e.message, true); }
 });
-window.addEventListener("beforeunload", (e) => { if (dirty.size) { e.preventDefault(); e.returnValue = ""; } });
+window.addEventListener("beforeunload", (e) => { if (session && unsaved()) { e.preventDefault(); e.returnValue = ""; } });
 refresh().catch((e) => message(e.message, true));

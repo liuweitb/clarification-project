@@ -3,128 +3,81 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Clarification study · Session logger</title>
+  <title>Clarification study</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
-<header><div><span class="eyebrow">ROB 340 · RESEARCHER WORKSPACE</span>
-  <h1>Clarification study</h1><p>Instructions, interactions, and outcomes — kept on this computer.</p></div>
-  <span class="badge">LOCAL ONLY · NO MEDIA CAPTURE</span></header>
-<div id="message" role="status" aria-live="polite">Ready.</div>
+<header>
+  <h1>Clarification study</h1>
+  <span id="message" role="status" aria-live="polite">Local only · changes save automatically</span>
+</header>
 <main>
 <aside>
-  <section><h2>Sessions</h2>
-    <form id="create-form"><label>Anonymous participant code<input id="new-participant" required maxlength="80" placeholder="e.g. P001"></label>
-      <button>Create session</button></form>
-    <p class="hint">Use codes only, not names, emails, or consent signatures.</p>
-    <p class="hint">Use ↑ / ↓ beside a session to arrange the list. This does not change its study condition order.</p>
-    <button id="refresh" class="secondary">Refresh list</button><div id="sessions"></div>
-  </section>
-  <section><h2>Optional participant prompts</h2>
-    <p>“Choose an object and tell the robot what you would like it to do. Use your own words.”</p>
-    <ul><li>“Pick up the red block.”</li><li>“Pick up the red block and place it on top of the blue block.”</li></ul>
-    <p class="hint">Examples, not a required script. Use objects actually in your setup. Do not coach participants toward a particular emotional response.</p>
-  </section>
-  <section><h2>Researcher reminders</h2><ul>
-    <li>Obtain written consent separately. Recordings are handled outside this app.</li>
-    <li>Keep participants outside the robot’s reach; this GUI does not stop or control the arm.</li>
-    <li>Repeat each condition until the participant confirms the correct selection; record each attempt.</li>
-    <li>Complete the user study survey after all four trials; responses may be skipped.</li>
-    <li>Debrief participants about Wizard-of-Oz control if used.</li>
-  </ul></section>
+  <form id="create-form">
+    <label>New participant code<input id="new-participant" required maxlength="80" placeholder="e.g. P001"></label>
+    <button>Create session</button>
+  </form>
+  <p class="hint">Codes only — no names or emails.</p>
+  <div id="sessions"></div>
 </aside>
-<div id="empty" class="empty"><h2>A clear record of every interaction</h2><p>Create a session or reopen one from the left.<br>Record live or transcribe your recordings after the study.</p></div>
+
+<div id="empty" class="empty">Create a session or open one on the left.</div>
+
 <article id="workspace" hidden>
   <section>
-    <div class="section-heading"><h2>Session details</h2><div>
-      <a id="json-export" download="session.json">Download JSON</a>
-      <a id="csv-export" download="events.csv">Download CSV</a></div></div>
-    <form id="details-form">
-      <div class="grid">
-        <label>Participant code<input id="participant" required maxlength="80"></label>
-        <label>Entry mode<select id="entry-mode"><option value="retrospective">After-study transcription</option><option value="live">Live logging</option></select></label>
-        <label>Study start time (your local timezone)<input id="study-start" type="datetime-local" step="1"></label>
-        <label>Session status<select id="status"><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="withdrawn">Withdrawn — data requires removal</option></select></label>
-      </div>
-      <div class="checks">
-        <label><input id="consent" type="checkbox"> Written consent obtained separately</label>
-        <label><input id="audio" type="checkbox"> Audio permission granted</label>
-        <label><input id="video" type="checkbox"> Video permission granted</label>
-      </div>
-      <label>Session notes / deviations<textarea id="notes" rows="2" placeholder="Setup, interruption, missing information, or protocol deviations"></textarea></label>
-      <button>Save session details</button>
-    </form>
-    <p class="hint">Audio/video permissions document consent only; no device recording is started. “Withdrawn” does not delete data: follow your approved withdrawal/deletion procedure.</p>
-    <button id="delete-session" type="button" class="danger">Delete session permanently</button>
-    <p class="hint">Deletes this session’s saved notes, events, and feedback. Exported copies and external recordings are not removed.</p>
+    <div class="section-heading"><h2>1 · Session</h2>
+      <span class="links"><a id="json-export" download>JSON</a><a id="attempts-export" download>Instructions CSV</a><a id="survey-export" download>Survey CSV</a></span></div>
+    <div class="grid">
+      <label>Participant code<input id="participant" required maxlength="80"></label>
+      <label>Status<select id="status"><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="withdrawn">Withdrawn</option></select></label>
+    </div>
+    <div class="checks">
+      <label><input id="consent" type="checkbox"> Written consent signed</label>
+      <label><input id="audio" type="checkbox"> Audio OK</label>
+      <label><input id="video" type="checkbox"> Video OK</label>
+    </div>
+    <label>Notes / deviations<textarea id="notes" rows="1"></textarea></label>
+    <p id="consent-warning" class="warning">Check “Written consent signed” to start recording trials.</p>
   </section>
-  <section><h2>Assigned condition order</h2><div id="condition-order" class="conditions"></div>
-    <p class="hint">Default: no clarification first, combined last, middle conditions randomized. Use ← / → to manually change the saved order. Each change is recorded in JSON history; changing order does not relabel existing events. Document departures from the approved protocol in session notes.</p>
-    <p id="condition-guidance"></p>
-  </section>
+
   <section>
-    <h2 id="event-heading">Add interaction event</h2>
-    <form id="event-form">
-      <div class="grid">
-        <label>Condition<select id="condition" required></select></label>
-        <label>Event type<select id="event-type">
-          <option value="instruction">Participant instruction</option>
-          <option value="pointing">Robot pointing</option>
-          <option value="verbal_clarification">Robot verbal clarification</option>
-          <option value="participant_response">Participant reply / correction</option>
-          <option value="selection_attempt">Selection attempt / result</option>
-          <option value="observation">Observable behavior / note</option>
-          <option value="protocol_deviation">Protocol deviation</option>
-          <option value="interruption">Interruption / safety pause</option>
-        </select></label>
-        <label>Event time (your local timezone)<input id="event-time" type="datetime-local" step="1" required></label>
-        <label>Source<select id="source"><option value="retrospective">After-study transcription</option><option value="live">Live observation</option></select></label>
-        <label>Attempt number (optional)<input id="attempt" type="number" min="1" step="1"></label>
-        <label>Target / indicated / selected object (optional)<input id="object" maxlength="20000"></label>
-        <label>Selection outcome<select id="outcome"><option value="">Not applicable / not entered</option><option value="correct">Correct — participant confirmed</option><option value="incorrect">Incorrect — participant rejected</option><option value="not_completed">Not completed</option><option value="unknown">Unknown</option></select></label>
+    <h2>2 · Sample tasks</h2>
+    <p class="hint">Show these to the participant before Trial 1. They are examples only — participants may use their own words.</p>
+    <ol id="samples" class="samples"></ol>
+  </section>
+
+  <fieldset id="study" disabled>
+    <section>
+      <h2>3 · Trials</h2>
+      <div id="tabs" class="tabs" role="tablist"></div>
+      <div class="panel">
+        <p id="condition-description"></p>
+        <div class="table-scroll"><table class="attempts">
+          <thead><tr><th>#</th><th>Participant’s instruction</th><th>Attempts</th><th id="clar-heading">Clarifications</th><th>Result</th><th>Notes</th><th></th></tr></thead>
+          <tbody id="attempts"></tbody>
+        </table></div>
+        <div class="actions">
+          <button id="add-attempt" type="button">+ Add instruction</button>
+          <span class="reorder">Order: <button id="move-earlier" type="button" class="secondary small">← Earlier</button><button id="move-later" type="button" class="secondary small">Later →</button></span>
+        </div>
       </div>
-      <label>Verbatim instruction, response, or event description<textarea id="event-text" rows="3" maxlength="20000" placeholder="Preserve the participant’s exact words. Distinguish observations from interpretations."></textarea></label>
-      <p class="hint">For post-study entries, set the original event time using the recording. Do not use the entry time as if it were the interaction time. Both times are saved separately. Unknown details can remain blank.</p>
-      <div class="actions"><button id="save-event">Save event</button><button id="cancel-edit" type="button" class="secondary">Clear / cancel edit</button></div>
-    </form>
-  </section>
-  <section><div class="section-heading"><h2>Interaction timeline</h2><span id="event-count"></span></div>
-    <p class="hint">Click Edit to correct any event, including its time and instruction text. Delete removes it from the current record. Exports contain saved changes only.</p>
-    <div class="table-scroll"><table><thead><tr><th>Event time</th><th>Condition / event</th><th>Record</th><th>Actions</th></tr></thead><tbody id="events"></tbody></table></div>
-  </section>
-  <section><div class="section-heading"><h2>User study survey</h2>
-      <a id="survey-export" download="survey.csv">Download survey CSV</a></div>
-    <p class="hint">Complete after all four trials. Leave any item blank if skipped or not answered; blanks are not scored as zero.</p>
-    <form id="survey-form">
-      <h3>Trial results</h3>
-      <div class="table-scroll"><table class="survey-table"><thead><tr><th>Trial / task</th><th>Number of trials</th><th>Succeeded?</th><th>Clarifications<br><span class="hint">verbal: # questions · pointing: # points</span></th><th>Notes</th></tr></thead><tbody id="survey-trials"></tbody></table></div>
-      <label>How do you feel about the overall study? Do you understand each condition?<textarea id="survey-overall" rows="3" maxlength="20000" placeholder="Participant’s verbatim response"></textarea></label>
-      <h3>Ratings (1–7)</h3>
-      <div class="table-scroll"><table class="survey-table"><thead><tr><th>Question</th><th>Trial 1</th><th>Trial 2</th><th>Trial 3</th><th>Trial 4</th></tr></thead><tbody id="survey-ratings"></tbody></table></div>
-      <button>Save survey</button>
-    </form>
-  </section>
-  <section id="questionnaire-section"><div class="section-heading"><h2>Post-study questionnaire</h2>
-    <a id="questionnaire-export" download="questionnaire.csv">Download questionnaire CSV</a></div>
-    <p>Enter your approved questionnaire after all four conditions. Add one entry per question and condition. You can edit entries later; no scores or answers are inferred.</p>
-    <form id="questionnaire-form">
-      <div class="grid">
-        <label>Condition<select id="question-condition"><option value="overall">Overall study</option><option value="none">No clarification</option><option value="pointing">Pointing only</option><option value="verbal">Verbal only</option><option value="combined">Pointing + verbal</option></select></label>
-        <label>Question type<select id="question-kind"><option value="likert">Likert / rating</option><option value="free_text">Free text</option></select></label>
-      </div>
-      <label>Exact approved question wording<textarea id="question-wording" rows="2" required maxlength="20000"></textarea></label>
-      <label>Scale and anchors (if applicable)<input id="question-scale" maxlength="20000" placeholder="Enter the actual scale and its labels; leave blank for free text"></label>
-      <label>Response status<select id="question-status"><option value="answered">Answered</option><option value="skipped">Participant skipped</option><option value="missing">Missing / not collected</option></select></label>
-      <label>Participant’s exact response<textarea id="question-response" rows="2" required maxlength="20000"></textarea></label>
-      <div class="actions"><button id="save-question">Save questionnaire entry</button><button id="cancel-question" type="button" class="secondary">Clear / cancel edit</button></div>
-    </form>
-    <div class="table-scroll"><table><thead><tr><th>Condition / question</th><th>Scale / response</th><th>Actions</th></tr></thead><tbody id="questionnaire-rows"></tbody></table></div>
-  </section>
-  <section><h2>Additional feedback</h2>
-    <form id="feedback-form"><label>Other comments or verbatim responses<textarea id="feedback" rows="4" maxlength="20000" placeholder="Anything not captured by the survey above."></textarea></label><button>Save feedback</button></form>
-  </section>
+    </section>
+
+    <section>
+      <h2>4 · Post-study survey</h2>
+      <p class="hint">After all four trials. Rate 1–7; leave blank if skipped.</p>
+      <div class="table-scroll"><table class="ratings">
+        <thead><tr id="ratings-head"><th>Question</th></tr></thead>
+        <tbody id="ratings"></tbody>
+      </table></div>
+      <label>How do you feel about the overall study? Did you understand each condition?<textarea id="survey-overall" rows="3"></textarea></label>
+      <label>Other comments<textarea id="survey-comments" rows="2"></textarea></label>
+    </section>
+  </fieldset>
+
+  <button id="delete-session" type="button" class="link-danger">Delete this session permanently</button>
 </article>
 </main>
-<footer>Local research data is not encrypted by this app. Use an access-controlled, encrypted computer and a non-cloud-synced data folder. Follow the approved retention and withdrawal policy.</footer>
-</body></html>
+</body>
+</html>

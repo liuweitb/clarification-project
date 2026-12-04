@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Robot study</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/theme.js"></script>
+  <script src="/participant.js" defer></script>
+</head>
+<body class="participant">
+<header>
+  <h1>Robot study</h1>
+  <div class="header-right">
+    <span id="message" role="status" aria-live="polite"></span>
+    <button id="theme-toggle" type="button" class="theme-toggle" aria-label="Switch theme"></button>
+  </div>
+</header>
+<main class="participant-main">
+  <section id="login">
+    <h2>Welcome</h2>
+    <form id="login-form">
+      <label>Enter the PIN the researcher gives you<input id="pin" inputmode="numeric" autocomplete="off" pattern="\d{6}" maxlength="6" required placeholder="6 digits"></label>
+      <button>Start</button>
+    </form>
+  </section>
+
+  <section id="consent" hidden>
+    <form id="consent-form">
+      <div id="consent-text" class="consent-text"></div>
+      <div class="signature">
+        <label>Signed — type your full name<input id="consent-name" autocomplete="name" maxlength="200"></label>
+        <p>Date: <strong id="consent-date"></strong></p>
+      </div>
+      <div class="consent-actions">
+        <button>Sign and continue</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="waiting" hidden>
+    <h2>Please wait for the researcher to start the next trial.</h2>
+    <p>You choose one of the blocks in front of the robot and tell the robot what to do, in your own words. For example:</p>
+    <ul id="samples" class="samples"></ul>
+  </section>
+
+  <section id="trial" hidden>
+    <h2 id="trial-title"></h2>
+    <p>Type your instruction to the robot and press <strong>Send</strong>. If the robot picks the wrong block, you can send another instruction.</p>
+    <form id="instruction-form">
+      <label for="instruction" class="visually-hidden">Your instruction</label>
+      <textarea id="instruction" rows="3" maxlength="2000" placeholder="e.g. Pick up the green block."></textarea>
+      <button>Send</button>
+    </form>
+    <h3>Your instructions in this trial <span class="hint">— press Edit to change one</span></h3>
+    <ol id="sent" class="sent"></ol>
+  </section>
+
+  <section id="rate" hidden>
+    <h2 id="rate-title"></h2>
+    <p>Please answer each question about the trial you just finished, from 1 to 7. There are no right or wrong answers, and you may skip any question.</p>
+    <form id="rate-form">
+      <div id="questions"></div>
+      <button>Submit answers</button>
+    </form>
+    <div id="rate-thanks" hidden>
+      <p><strong>Thank you — your answers are saved.</strong> Please wait for the researcher.</p>
+      <button id="rate-change" type="button" class="secondary">Change my answers</button>
+    </div>
+  </section>
+
+  <section id="done" hidden>
+    <h2>All trials are complete. Thank you!</h2>
+    <p>The researcher will now ask you a few questions.</p>
+  </section>
+</main>
+</body>
+</html>

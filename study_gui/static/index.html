@@ -5,12 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Clarification study</title>
   <link rel="stylesheet" href="/style.css">
+  <script src="/theme.js"></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
 <header>
   <h1>Clarification study</h1>
-  <span id="message" role="status" aria-live="polite">Local only · changes save automatically</span>
+  <div class="header-right">
+    <span id="message" role="status" aria-live="polite">Local only · changes save automatically</span>
+    <button id="theme-toggle" type="button" class="theme-toggle" aria-label="Switch theme"></button>
+  </div>
 </header>
 <main>
 <aside>
@@ -19,6 +23,7 @@
     <button>Create session</button>
   </form>
   <p class="hint">Codes only — no names or emails.</p>
+  <p class="hint"><a href="/api/consent.csv" download="consent_records.csv">Signed consent forms (CSV)</a><br>Kept separately; not linked to sessions.</p>
   <div id="sessions"></div>
 </aside>
 
@@ -33,17 +38,27 @@
       <label>Status<select id="status"><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="withdrawn">Withdrawn</option></select></label>
     </div>
     <div class="checks">
-      <label><input id="consent" type="checkbox"> Written consent signed</label>
+      <label><input id="consent" type="checkbox"> Consent signed</label>
       <label><input id="audio" type="checkbox"> Audio OK</label>
       <label><input id="video" type="checkbox"> Video OK</label>
     </div>
     <label>Notes / deviations<textarea id="notes" rows="1"></textarea></label>
-    <p id="consent-warning" class="warning">Check “Written consent signed” to start recording trials.</p>
+    <p id="consent-note" class="hint"></p>
+    <p id="consent-warning" class="warning">Waiting for consent: the participant signs on their screen after entering the PIN. For a paper form, tick “Consent signed” yourself.</p>
   </section>
 
   <section>
-    <h2>2 · Sample tasks</h2>
-    <p class="hint">Show these to the participant before Trial 1. They are examples only — participants may use their own words.</p>
+    <h2>2 · Participant screen</h2>
+    <div class="invite">
+      <strong>Send this to the participant</strong>
+      <div class="invite-link">Link <code id="invite-url"></code><button id="copy-link" type="button" class="secondary small">Copy link</button></div>
+      <p id="invite-text"></p>
+      <button id="copy-invite" type="button" class="secondary small">Copy full message</button>
+      <p id="invite-warning" class="warning" hidden>This link only works on this computer. To use a phone or tablet, restart the server with <code>--lan</code>.</p>
+    </div>
+    <p class="hint">PIN <strong id="pin-code" class="pin"></strong> · Instructions they send appear in the trial table marked <span class="by-participant">P</span>.</p>
+    <label class="inline">Participant sees<select id="participant-screen"></select></label>
+    <p class="hint">Sample tasks shown on the waiting screen (examples only; participants may use their own words):</p>
     <ol id="samples" class="samples"></ol>
   </section>
 
@@ -66,7 +81,7 @@
 
     <section>
       <h2>4 · Post-study survey</h2>
-      <p class="hint">After all four trials. Rate 1–7; leave blank if skipped.</p>
+      <p class="hint">Participants can answer the ratings on their own screen after each trial (Participant sees → “rating questions”); their answers fill in here. Otherwise enter them yourself. Blank = skipped.</p>
       <div class="table-scroll"><table class="ratings">
         <thead><tr id="ratings-head"><th>Question</th></tr></thead>
         <tbody id="ratings"></tbody>

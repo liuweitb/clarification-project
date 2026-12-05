@@ -41,8 +41,8 @@ creates a duplicate ID ("Parsing error"). Only for new motors: when prompted,
 connect **exactly one** motor to the board, press Enter, then move on to the next:
 
 ```bash
-uv run lerobot-setup-motors --robot.type=so101_follower --robot.port=<FOLLOWER_PORT>
-uv run lerobot-setup-motors --teleop.type=so101_leader  --teleop.port=<LEADER_PORT>
+uv run lerobot-setup-motors --robot.type=so101_follower --robot.port=$FOLLOWER_PORT
+uv run lerobot-setup-motors --teleop.type=so101_leader  --teleop.port=$LEADER_PORT
 ```
 
 ### 4. Calibrate (once per arm)
@@ -65,8 +65,8 @@ moves to match the leader as soon as the command starts.
 
 ```bash
 uv run lerobot-teleoperate \
-    --robot.type=so101_follower --robot.port=<FOLLOWER_PORT> --robot.id=follower \
-    --teleop.type=so101_leader  --teleop.port=<LEADER_PORT>  --teleop.id=leader
+    --robot.type=so101_follower --robot.port=$FOLLOWER_PORT --robot.id=follower \
+    --teleop.type=so101_leader  --teleop.port=$LEADER_PORT  --teleop.id=leader
 ```
 
 Move the leader by hand; the follower mirrors it. Press **Ctrl+C** to stop.
